@@ -1,6 +1,7 @@
 # Theos
 .theos/
 obj/
+packages/
 
 # Logs and References
 reference/

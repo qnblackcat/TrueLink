@@ -1,10 +1,10 @@
 Package: com.qn.truelink
 Name: TrueLink
-Version: 0.0.4
+Version: 1.0.0
 Architecture: iphoneos-arm
 Description: Cleans copied links: resolves Google, Reddit, Amazon, Facebook and TikTok short links, unwraps redirects, strips tracking params.
-Maintainer: Qn
-Author: Qn
+Maintainer: Qn <qnblackcat@gmail.com>
+Author: Qn <qnblackcat@gmail.com>
 Section: Tweaks
 Depends: mobilesubstrate (>= 0.9.5000)
 Conflicts: com.b4db1r3.cleancopy

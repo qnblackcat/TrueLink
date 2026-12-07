@@ -17,12 +17,12 @@ static BOOL TLHostIs(NSString *host, NSString *domain) {
 
 static BOOL TLIsGoogleHost(NSString *host) {
 	host = host.lowercaseString;
-	return [host hasPrefix:@"google."] || [host hasPrefix:@"www.google."] || [host hasPrefix:@"maps.google."];
+	return [host hasPrefix:@"google."] || [host rangeOfString:@".google."].location != NSNotFound;
 }
 
 static BOOL TLIsAmazonHost(NSString *host) {
 	host = host.lowercaseString;
-	return [host hasPrefix:@"amazon."] || [host hasPrefix:@"www.amazon."];
+	return [host hasPrefix:@"amazon."] || [host rangeOfString:@".amazon."].location != NSNotFound;
 }
 
 static BOOL TLIsHTTP(NSString *s) {

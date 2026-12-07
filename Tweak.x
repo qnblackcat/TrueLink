@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-// Safari's User-Agent for this device's iOS version (Reddit blocks requests
+// Safari's User-Agent for this device's iOS version.
 static NSString *TLUserAgent(void) {
 	NSArray<NSString *> *v = [UIDevice.currentDevice.systemVersion componentsSeparatedByString:@"."];
 	NSString *os = [v componentsJoinedByString:@"_"];
@@ -65,14 +65,30 @@ static BOOL TLIsAmznShortURL(NSURL *url) {
 	return url && TLHostIs(url.host, @"amzn.to") && url.path.length > 1;
 }
 
+// Facebook share links: facebook.com/share/...
+static BOOL TLIsFacebookShareURL(NSURL *url) {
+	return url && TLHostIs(url.host, @"facebook.com") && [url.path hasPrefix:@"/share/"];
+}
+
 static BOOL TLIsShortLink(NSURL *url) {
-	return TLIsGotoURL(url) || TLIsRedditShareURL(url) || TLIsAmznShortURL(url);
+	if (!url) return NO;
+	NSString *host = url.host.lowercaseString;
+	BOOL tiktokShort = [host isEqualToString:@"vt.tiktok.com"] || [host isEqualToString:@"vm.tiktok.com"];
+	return TLIsGotoURL(url) || TLIsRedditShareURL(url) || TLIsAmznShortURL(url) || TLIsFacebookShareURL(url) || tiktokShort;
 }
 
 // Unknown codes redirect to a generic page instead of failing: Reddit to the
-// bare community (/r/<sub>/), amzn.to to the Amazon home page. Treat those as
-// "not resolved" rather than replacing the link with something useless.
+// bare community (/r/<sub>/), amzn.to to the Amazon home page, Facebook and
+// TikTok to the home or login page. Treat those as "not resolved" rather than
+// replacing the link with something useless.
 static BOOL TLIsFallbackRedirect(NSURL *from, NSURL *to) {
+	// Checked before the query test: these carry one (tiktok.com/?_r=1, /login/?next=).
+	BOOL generic = to.path.length <= 1 || [to.path hasPrefix:@"/login"];
+	if (TLIsFacebookShareURL(from))
+		return generic && TLHostIs(to.host, @"facebook.com");
+	if ([from.host.lowercaseString isEqualToString:@"vt.tiktok.com"] || [from.host.lowercaseString isEqualToString:@"vm.tiktok.com"])
+		return generic && TLHostIs(to.host, @"tiktok.com");
+
 	if (to.query.length) return NO;
 	if (TLIsRedditShareURL(from)) return to.pathComponents.count <= 3; // "/", "r", "<sub>"
 	if (TLIsAmznShortURL(from)) return to.pathComponents.count <= 1;  // "/" or none
@@ -106,6 +122,8 @@ static void TLResolve(NSString *shortLink, void (^done)(NSString *dest)) {
 	NSURL *url = c.URL;
 	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
 	req.HTTPMethod = @"GET"; // HEAD returns 200 without a Location header
+	// Facebook answers a browser User-Agent with a 200 page instead of a redirect.
+	if (TLIsFacebookShareURL(url)) [req setValue:@"TrueLink/1.0" forHTTPHeaderField:@"User-Agent"];
 	[[TLSession() dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
 		NSString *dest = nil;
 		if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
@@ -142,7 +160,7 @@ static NSString *TLUnwrapRedirect(NSURL *url) {
 }
 
 static BOOL TLIsTrackingParam(NSString *name, NSString *host) {
-	static NSSet<NSString *> *general, *google, *facebook, *x, *reddit, *linkedin, *threads, *spotify;
+	static NSSet<NSString *> *general, *google, *facebook, *x, *reddit, *linkedin, *threads, *spotify, *tiktok, *youtube;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		general = [NSSet setWithArray:@[
@@ -153,7 +171,7 @@ static BOOL TLIsTrackingParam(NSString *name, NSString *host) {
 			@"sc_medium", @"sc_outcome",
 		]];
 		google = [NSSet setWithArray:@[ @"ved", @"usg", @"opi", @"rct", @"ei", @"sca_esv", @"sca_upv" ]];
-		facebook = [NSSet setWithArray:@[ @"mibextid", @"rdid", @"sfnsn", @"ref", @"__tn__", @"eav", @"paipv", @"extid" ]];
+		facebook = [NSSet setWithArray:@[ @"mibextid", @"rdid", @"share_url", @"sfnsn", @"ref", @"__tn__", @"eav", @"paipv", @"extid" ]];
 		x = [NSSet setWithArray:@[ @"s", @"t", @"ref_src", @"ref_url" ]];
 		reddit = [NSSet setWithArray:@[
 			@"share_id", @"rdt", @"ref", @"ref_source", @"ref_campaign", @"correlation_id",
@@ -162,12 +180,14 @@ static BOOL TLIsTrackingParam(NSString *name, NSString *host) {
 		linkedin = [NSSet setWithArray:@[ @"trackingid", @"refid", @"lipi", @"midtoken", @"midsig", @"trkemail", @"eid", @"rcm" ]];
 		threads = [NSSet setWithArray:@[ @"xmt", @"slof" ]];
 		spotify = [NSSet setWithArray:@[ @"si", @"nd", @"dlsi", @"pi", @"pt" ]];
+		tiktok = [NSSet setWithArray:@[ @"is_from_webapp", @"sender_device", @"sender_web_id", @"share_app_id", @"share_item_id", @"share_link_id", @"share_id", @"share_source", @"social_share_type", @"refer", @"referer_url", @"timestamp", @"checksum", @"_r", @"_t", @"u_code", @"user_id", @"sec_user_id" ]];
+		youtube = [NSSet setWithArray:@[ @"si", @"feature", @"app", @"ab_channel", @"pp", @"embeds_referring_euri", @"source_ve_path" ]];
 	});
 	NSString *n = name.lowercaseString;
 	if ([n hasPrefix:@"utm_"] || [general containsObject:n]) return YES;
 
-	if (TLHostIs(host, @"youtube.com") || TLHostIs(host, @"youtu.be")) // keep only playback params
-		return ![@[ @"v", @"t", @"start", @"list" ] containsObject:n];
+	if (TLHostIs(host, @"youtube.com") || TLHostIs(host, @"youtu.be"))
+		return [youtube containsObject:n];
 	if (TLIsGoogleHost(host))
 		return [google containsObject:n];
 	if (TLHostIs(host, @"facebook.com") || TLHostIs(host, @"fb.com") || TLHostIs(host, @"fb.watch"))
@@ -184,6 +204,8 @@ static BOOL TLIsTrackingParam(NSString *name, NSString *host) {
 		return [linkedin containsObject:n];
 	if (TLHostIs(host, @"spotify.com"))
 		return [spotify containsObject:n];
+	if (TLHostIs(host, @"tiktok.com"))
+		return [tiktok containsObject:n];
 	if (TLIsAmazonHost(host))
 		return [n hasPrefix:@"ref"] || [n hasPrefix:@"pd_rd_"] || [n hasPrefix:@"pf_rd_"] ||
 		       [@[ @"tag", @"psc", @"content-id", @"keywords", @"qid", @"sr", @"crid", @"sprefix", @"th", @"linkcode", @"linkid", @"camp", @"creative" ] containsObject:n];
@@ -271,7 +293,7 @@ static void TLCleanLinks(NSArray<NSString *> *links, void (^done)(NSDictionary<N
 			dispatch_group_enter(group);
 			TLResolve(unwrapped, ^(NSString *dest) {
 				dispatch_async(dispatch_get_main_queue(), ^{
-					map[first] = dest ? TLCleanLink(dest) : first;
+					map[first] = dest ? TLCleanLink(dest) : unwrapped;
 					dispatch_group_leave(group);
 				});
 			});

@@ -65,25 +65,33 @@ static BOOL TLIsAmznShortURL(NSURL *url) {
 	return url && TLHostIs(url.host, @"amzn.to") && url.path.length > 1;
 }
 
+// Facebook share links: facebook.com/share/...
+static BOOL TLIsFacebookShareURL(NSURL *url) {
+	return url && TLHostIs(url.host, @"facebook.com") && [url.path hasPrefix:@"/share/"];
+}
+
 static BOOL TLIsShortLink(NSURL *url) {
 	if (!url) return NO;
 	NSString *host = url.host.lowercaseString;
-	BOOL facebookShare = TLHostIs(host, @"facebook.com") && [url.path hasPrefix:@"/share/"];
 	BOOL tiktokShort = [host isEqualToString:@"vt.tiktok.com"] || [host isEqualToString:@"vm.tiktok.com"];
-	return TLIsGotoURL(url) || TLIsRedditShareURL(url) || TLIsAmznShortURL(url) || facebookShare || tiktokShort;
+	return TLIsGotoURL(url) || TLIsRedditShareURL(url) || TLIsAmznShortURL(url) || TLIsFacebookShareURL(url) || tiktokShort;
 }
 
 // Unknown codes redirect to a generic page instead of failing: Reddit to the
-// bare community (/r/<sub>/), amzn.to to the Amazon home page. Treat those as
-// "not resolved" rather than replacing the link with something useless.
+// bare community (/r/<sub>/), amzn.to to the Amazon home page, Facebook and
+// TikTok to the home or login page. Treat those as "not resolved" rather than
+// replacing the link with something useless.
 static BOOL TLIsFallbackRedirect(NSURL *from, NSURL *to) {
+	// Checked before the query test: these carry one (tiktok.com/?_r=1, /login/?next=).
+	BOOL generic = to.path.length <= 1 || [to.path hasPrefix:@"/login"];
+	if (TLIsFacebookShareURL(from))
+		return generic && TLHostIs(to.host, @"facebook.com");
+	if ([from.host.lowercaseString isEqualToString:@"vt.tiktok.com"] || [from.host.lowercaseString isEqualToString:@"vm.tiktok.com"])
+		return generic && TLHostIs(to.host, @"tiktok.com");
+
 	if (to.query.length) return NO;
 	if (TLIsRedditShareURL(from)) return to.pathComponents.count <= 3; // "/", "r", "<sub>"
 	if (TLIsAmznShortURL(from)) return to.pathComponents.count <= 1;  // "/" or none
-	if (TLHostIs(from.host, @"facebook.com") && [from.path hasPrefix:@"/share/"])
-		return TLHostIs(to.host, @"facebook.com") && ([to.path isEqualToString:@"/"] || [to.path hasPrefix:@"/login"]);
-	if ([from.host.lowercaseString isEqualToString:@"vt.tiktok.com"] || [from.host.lowercaseString isEqualToString:@"vm.tiktok.com"])
-		return TLHostIs(to.host, @"tiktok.com") && [to.path isEqualToString:@"/"];
 	return NO;
 }
 
@@ -114,6 +122,8 @@ static void TLResolve(NSString *shortLink, void (^done)(NSString *dest)) {
 	NSURL *url = c.URL;
 	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
 	req.HTTPMethod = @"GET"; // HEAD returns 200 without a Location header
+	// Facebook answers a browser User-Agent with a 200 page instead of a redirect.
+	if (TLIsFacebookShareURL(url)) [req setValue:@"TrueLink/1.0" forHTTPHeaderField:@"User-Agent"];
 	[[TLSession() dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
 		NSString *dest = nil;
 		if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
